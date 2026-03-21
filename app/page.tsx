@@ -189,14 +189,24 @@ function newLogId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
+function defaultTeamName(index: number): string {
+  return `${index + 1}팀`;
+}
+
+function resolveTeamDisplayName(team: TeamState, index: number): string {
+  const s = team.name.trim();
+  return s.length > 0 ? s : defaultTeamName(index);
+}
+
 function normalizeTeamsFromSave(arr: unknown): TeamState[] {
   const base = makeTeams(MAX_TEAMS);
   if (!Array.isArray(arr)) return base;
   for (let i = 0; i < Math.min(arr.length, MAX_TEAMS); i++) {
     const t = arr[i] as Partial<TeamState>;
     if (t && typeof t === "object") {
+      const savedName = typeof t.name === "string" ? t.name.trim() : "";
       base[i] = {
-        name: `${i + 1}팀`,
+        name: savedName || defaultTeamName(i),
         secret: typeof t.secret === "string" ? t.secret : "",
         attempts: typeof t.attempts === "number" ? t.attempts : 0,
         lastGuess: t.lastGuess ?? null,
@@ -304,6 +314,21 @@ export default function Page() {
     );
   };
 
+  const setTeamNameAt = (index: number, name: string) => {
+    const next = name.slice(0, 24);
+    setTeams((prev) =>
+      prev.map((t, i) => (i === index ? { ...t, name: next } : t)),
+    );
+  };
+
+  const ensureTeamNameOnBlur = (index: number) => {
+    setTeams((prev) =>
+      prev.map((t, i) =>
+        i === index && !t.name.trim() ? { ...t, name: defaultTeamName(index) } : t,
+      ),
+    );
+  };
+
   const randomOne = (index: number) => {
     setTeams((prev) => {
       const nextSecret = generateRandomSecretUnique(prev, teamCount, index);
@@ -369,13 +394,15 @@ export default function Page() {
       }),
     );
 
+    const displayName = resolveTeamDisplayName(team, selectedTeamIndex);
+
     setLog((prev) =>
       [
         {
           id: newLogId(),
           at: Date.now(),
           teamIndex: selectedTeamIndex,
-          teamName: team.name,
+          teamName: displayName,
           guess,
           resultLabel: label,
           isCorrect,
@@ -385,7 +412,7 @@ export default function Page() {
     );
 
     if (isCorrect) {
-      setHomerModalTeam(team.name);
+      setHomerModalTeam(displayName);
     }
     setFeedback(isCorrect ? "홈런! 정답입니다!" : `결과: ${label}`);
     setGuessInput("");
@@ -461,7 +488,7 @@ export default function Page() {
               <span className="leading-snug">
                 2. 팀별 정답
                 <span className="mt-0.5 block text-xs font-normal text-slate-500">
-                  4자리 · 팀 간 중복 불가 · 0 가능
+                  팀명 설정 · 4자리 · 팀 간 정답 중복 불가 · 0 가능
                 </span>
               </span>
             </h2>
@@ -494,27 +521,41 @@ export default function Page() {
               return (
                 <div
                   key={i}
-                  className={`flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2.5 transition ${
+                  className={`flex flex-wrap items-end gap-2 rounded-2xl border px-3 py-2.5 transition ${
                     dupInvalid
                       ? "border-rose-500/60 bg-rose-950/40 shadow-sm shadow-rose-900/30"
                       : "border-blue-500/20 bg-slate-900/50 hover:border-blue-400/40"
                   }`}
                 >
-                  <span className="w-14 shrink-0 text-sm font-medium text-sky-300">{t.name}</span>
-                  <input
-                    type={showSecrets ? "text" : "password"}
-                    inputMode="numeric"
-                    maxLength={4}
-                    autoComplete="off"
-                    value={t.secret}
-                    onChange={(e) => setSecretAt(i, e.target.value.replace(/\D/g, "").slice(0, 4))}
-                    placeholder="0000"
-                    className="w-24 rounded-xl border border-blue-500/40 bg-slate-950 px-2 py-1.5 font-mono text-lg tracking-widest text-sky-100 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
-                  />
+                  <label className="flex min-w-[7rem] max-w-[11rem] flex-1 flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-500">팀명</span>
+                    <input
+                      type="text"
+                      maxLength={24}
+                      value={t.name}
+                      placeholder={defaultTeamName(i)}
+                      onChange={(e) => setTeamNameAt(i, e.target.value)}
+                      onBlur={() => ensureTeamNameOnBlur(i)}
+                      className="w-full rounded-lg border border-blue-500/35 bg-slate-950 px-2 py-1.5 text-sm text-sky-100 placeholder:text-slate-600 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-500/25"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-0.5">
+                    <span className="text-[10px] text-slate-500">정답</span>
+                    <input
+                      type={showSecrets ? "text" : "password"}
+                      inputMode="numeric"
+                      maxLength={4}
+                      autoComplete="off"
+                      value={t.secret}
+                      onChange={(e) => setSecretAt(i, e.target.value.replace(/\D/g, "").slice(0, 4))}
+                      placeholder="0000"
+                      className="w-24 rounded-xl border border-blue-500/40 bg-slate-950 px-2 py-1.5 font-mono text-lg tracking-widest text-sky-100 focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/20"
+                    />
+                  </label>
                   <button
                     type="button"
                     onClick={() => randomOne(i)}
-                    className="rounded-full bg-sky-600/30 px-3 py-1 text-xs text-sky-200 transition hover:bg-sky-500/40"
+                    className="mb-0.5 rounded-full bg-sky-600/30 px-3 py-1.5 text-xs text-sky-200 transition hover:bg-sky-500/40"
                   >
                     ✨ 랜덤
                   </button>
@@ -551,7 +592,7 @@ export default function Page() {
             >
               {activeTeams.map((t, i) => (
                 <option key={i} value={i} className="bg-slate-900 text-slate-100">
-                  {t.name}
+                  {resolveTeamDisplayName(t, i)}
                   {t.cleared ? " · 클리어" : ""}
                 </option>
               ))}
@@ -632,7 +673,9 @@ export default function Page() {
                           : "hover:bg-blue-950/35"
                       }`}
                     >
-                      <td className="py-2.5 pl-3 pr-2 font-medium text-sky-200">{t.name}</td>
+                      <td className="py-2.5 pl-3 pr-2 font-medium text-sky-200">
+                        {resolveTeamDisplayName(t, i)}
+                      </td>
                       <td className="py-2.5 pr-2 font-mono tracking-widest text-slate-200">
                         {maskSecret(t.secret, validSecret)}
                       </td>
