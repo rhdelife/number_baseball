@@ -258,6 +258,8 @@ export default function Page() {
   const [feedback, setFeedback] = useState<string | null>(null);
   const [homerModalTeam, setHomerModalTeam] = useState<string | null>(null);
   const [showSecrets, setShowSecrets] = useState(false);
+  /** 전체 로그 패널: 전체 | 팀 인덱스 */
+  const [logTeamFilter, setLogTeamFilter] = useState<"all" | number>("all");
   const guessInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -285,6 +287,17 @@ export default function Page() {
   }, [homerModalTeam]);
 
   const activeTeams = useMemo(() => teams.slice(0, teamCount), [teams, teamCount]);
+
+  useEffect(() => {
+    if (logTeamFilter !== "all" && logTeamFilter >= teamCount) {
+      setLogTeamFilter("all");
+    }
+  }, [teamCount, logTeamFilter]);
+
+  const filteredLog = useMemo(() => {
+    if (logTeamFilter === "all") return log;
+    return log.filter((e) => e.teamIndex === logTeamFilter);
+  }, [log, logTeamFilter]);
 
   const applyTeamCount = useCallback((n: number) => {
     const next = Math.min(MAX_TEAMS, Math.max(1, n));
@@ -700,18 +713,51 @@ export default function Page() {
         </section>
 
         <section className={card}>
-          <h2 className="mb-4 flex flex-wrap items-center gap-2 text-lg text-indigo-300">
+          <h2 className="mb-3 flex flex-wrap items-center gap-2 text-lg text-indigo-300">
             <span>📝</span> 5. 전체 로그
             <span className="text-sm font-normal text-slate-500">
               최신 위 · 최대 {LOG_CAP}건
             </span>
           </h2>
+          <div className="mb-3 flex flex-wrap items-center gap-3">
+            <label className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
+              <span className="shrink-0">팀 필터</span>
+              <select
+                value={logTeamFilter === "all" ? "all" : String(logTeamFilter)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setLogTeamFilter(v === "all" ? "all" : Number(v));
+                }}
+                className="min-w-[10rem] rounded-xl border border-blue-500/40 bg-slate-900/90 px-3 py-2 text-slate-100 shadow-inner focus:border-sky-400 focus:outline-none focus:ring-2 focus:ring-sky-500/25"
+              >
+                <option value="all" className="bg-slate-900">
+                  전체 팀
+                </option>
+                {activeTeams.map((t, i) => (
+                  <option key={i} value={i} className="bg-slate-900">
+                    {resolveTeamDisplayName(t, i)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {log.length > 0 && (
+              <span className="text-xs text-slate-500">
+                {logTeamFilter === "all"
+                  ? `총 ${log.length}건 표시`
+                  : `표시 ${filteredLog.length}건 / 전체 ${log.length}건`}
+              </span>
+            )}
+          </div>
           <div className="max-h-[420px] overflow-y-auto rounded-2xl border border-blue-500/25 bg-slate-900/55">
             {log.length === 0 ? (
               <p className="p-5 text-center text-slate-500">아직 기록이 없어요 🌱</p>
+            ) : filteredLog.length === 0 ? (
+              <p className="p-5 text-center text-slate-500">
+                선택한 팀에 해당하는 기록이 없어요.
+              </p>
             ) : (
               <ul className="divide-y divide-blue-500/15">
-                {log.map((entry) => (
+                {filteredLog.map((entry) => (
                   <li
                     key={entry.id}
                     className={`flex flex-wrap gap-x-3 gap-y-1 px-4 py-2.5 text-sm ${
