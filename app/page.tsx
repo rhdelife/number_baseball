@@ -13,6 +13,8 @@ type TeamState = {
   lastGuess: string | null;
   lastResult: string | null;
   cleared: boolean;
+  /** 정답(홈런) 시각(ms). 등수는 이 값이 빠른 순 */
+  clearedAt: number | null;
 };
 
 type LogEntry = {
@@ -182,6 +184,7 @@ function makeTeams(count: number): TeamState[] {
     lastGuess: null,
     lastResult: null,
     cleared: false,
+    clearedAt: null,
   }));
 }
 
@@ -205,17 +208,34 @@ function normalizeTeamsFromSave(arr: unknown): TeamState[] {
     const t = arr[i] as Partial<TeamState>;
     if (t && typeof t === "object") {
       const savedName = typeof t.name === "string" ? t.name.trim() : "";
+      const cleared = Boolean(t.cleared);
+      const savedClearedAt =
+        typeof t.clearedAt === "number" && t.clearedAt > 0 ? t.clearedAt : null;
       base[i] = {
         name: savedName || defaultTeamName(i),
         secret: typeof t.secret === "string" ? t.secret : "",
         attempts: typeof t.attempts === "number" ? t.attempts : 0,
         lastGuess: t.lastGuess ?? null,
         lastResult: t.lastResult ?? null,
-        cleared: Boolean(t.cleared),
+        cleared,
+        clearedAt: cleared ? savedClearedAt : null,
       };
     }
   }
   return base;
+}
+
+/** 클리어했는데 clearedAt 없는 예전 데이터: 로그에서 최초 정답 시각 추정 */
+function backfillClearedAtFromLog(teams: TeamState[], log: LogEntry[]): TeamState[] {
+  return teams.map((t, i) => {
+    if (!t.cleared) return { ...t, clearedAt: null };
+    if (typeof t.clearedAt === "number" && t.clearedAt > 0) return t;
+    let earliest = Infinity;
+    for (const e of log) {
+      if (e.teamIndex === i && e.isCorrect && e.at < earliest) earliest = e.at;
+    }
+    return { ...t, clearedAt: earliest === Infinity ? null : earliest };
+  });
 }
 
 function loadPersisted(): PersistedPayload | null {
@@ -226,8 +246,8 @@ function loadPersisted(): PersistedPayload | null {
     const data = JSON.parse(raw) as Record<string, unknown>;
     if (typeof data.teamCount !== "number" || !Array.isArray(data.log)) return null;
     const n = Math.min(MAX_TEAMS, Math.max(1, Math.floor(data.teamCount)));
-    const teams = normalizeTeamsFromSave(data.teams);
     const log = (data.log as LogEntry[]).slice(0, LOG_CAP);
+    const teams = backfillClearedAtFromLog(normalizeTeamsFromSave(data.teams), log);
     return { teamCount: n, teams, log };
   } catch {
     return null;
@@ -298,6 +318,49 @@ export default function Page() {
     if (logTeamFilter === "all") return log;
     return log.filter((e) => e.teamIndex === logTeamFilter);
   }, [log, logTeamFilter]);
+
+  /** 맞춘 시각(clearedAt) 빠른 순. 동시 정답이면 공동 순위(다음 순위 건너뜀) */
+  const leaderboard = useMemo(() => {
+    type Row = {
+      rank: number;
+      index: number;
+      name: string;
+      clearedAt: number;
+      attempts: number;
+    };
+    const cleared: Row[] = [];
+    activeTeams.forEach((t, i) => {
+      if (!t.cleared || t.clearedAt == null) return;
+      cleared.push({
+        rank: 0,
+        index: i,
+        name: resolveTeamDisplayName(t, i),
+        clearedAt: t.clearedAt,
+        attempts: t.attempts,
+      });
+    });
+    cleared.sort((a, b) => a.clearedAt - b.clearedAt || a.index - b.index);
+    let compRank = 1;
+    for (let pos = 0; pos < cleared.length; ) {
+      const t0 = cleared[pos].clearedAt;
+      let end = pos;
+      while (end < cleared.length && cleared[end].clearedAt === t0) {
+        cleared[end].rank = compRank;
+        end++;
+      }
+      compRank += end - pos;
+      pos = end;
+    }
+    const uncleared = activeTeams
+      .map((t, i) => ({ t, i }))
+      .filter(({ t }) => !t.cleared)
+      .map(({ t, i }) => ({
+        index: i,
+        name: resolveTeamDisplayName(t, i),
+        attempts: t.attempts,
+      }));
+    return { cleared: cleared, uncleared };
+  }, [activeTeams]);
 
   const applyTeamCount = useCallback((n: number) => {
     const next = Math.min(MAX_TEAMS, Math.max(1, n));
@@ -393,6 +456,7 @@ export default function Page() {
     const { strikes, balls } = evaluateGuess(team.secret, guess);
     const label = formatResult({ strikes, balls });
     const isCorrect = strikes === 4;
+    const now = Date.now();
 
     setTeams((prev) =>
       prev.map((t, i) => {
@@ -403,6 +467,7 @@ export default function Page() {
           lastGuess: guess,
           lastResult: label,
           cleared: isCorrect ? true : t.cleared,
+          clearedAt: isCorrect ? now : t.clearedAt,
         };
       }),
     );
@@ -413,7 +478,7 @@ export default function Page() {
       [
         {
           id: newLogId(),
-          at: Date.now(),
+          at: now,
           teamIndex: selectedTeamIndex,
           teamName: displayName,
           guess,
@@ -434,6 +499,16 @@ export default function Page() {
 
   const timeStr = (at: number) =>
     new Date(at).toLocaleString("ko-KR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+
+  const clearTimeStr = (at: number) =>
+    new Date(at).toLocaleString("ko-KR", {
+      month: "numeric",
+      day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
       second: "2-digit",
@@ -656,6 +731,52 @@ export default function Page() {
           )}
         </section>
       </div>
+
+      <section className={`${card} mt-6`}>
+        <h2 className="mb-3 flex flex-wrap items-center gap-2 text-lg text-amber-300">
+          <span>🏅</span> 등수
+          <span className="text-sm font-normal text-slate-500">
+            맞춘 시간이 빠른 팀이 위 · 동시 홈런은 공동 순위
+          </span>
+        </h2>
+        {leaderboard.cleared.length === 0 && leaderboard.uncleared.length === 0 ? (
+          <p className="text-sm text-slate-500">활성 팀이 없습니다.</p>
+        ) : leaderboard.cleared.length === 0 ? (
+          <p className="text-sm text-slate-500">아직 클리어한 팀이 없어요.</p>
+        ) : (
+          <ol className="mb-4 space-y-2">
+            {leaderboard.cleared.map((row) => (
+              <li
+                key={row.index}
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-amber-500/25 bg-amber-950/20 px-4 py-2.5 text-sm"
+              >
+                <span className="min-w-[2.5rem] font-bold text-amber-300">{row.rank}위</span>
+                <span className="font-medium text-sky-200">{row.name}</span>
+                <span className="text-slate-400">{clearTimeStr(row.clearedAt)}</span>
+                <span className="text-xs text-slate-500">({row.attempts}시도)</span>
+              </li>
+            ))}
+          </ol>
+        )}
+        {leaderboard.uncleared.length > 0 && (
+          <div className="border-t border-blue-500/20 pt-3">
+            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-slate-500">
+              진행 중 (순위 제외)
+            </p>
+            <ul className="flex flex-wrap gap-2">
+              {leaderboard.uncleared.map((u) => (
+                <li
+                  key={u.index}
+                  className="rounded-full border border-slate-600/60 bg-slate-900/60 px-3 py-1 text-xs text-slate-400"
+                >
+                  {u.name}
+                  {u.attempts > 0 ? ` · ${u.attempts}시도` : ""}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </section>
 
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         <section className={card}>
